@@ -1,61 +1,49 @@
 ---
 name: native-tools-first
-description: Right-size non-trivial technical plans and implementations around existing libraries, CLIs, platform features, standards, workflows, and repository utilities before adding custom code. Use when a solution could duplicate native capabilities or drift into an oversized framework; skip trivial edits and tightly specified implementations.
+description: Right-size non-trivial technical plans and implementations around existing libraries, CLIs, platform features, and repo utilities before adding custom code. Skip trivial or tightly specified edits.
 ---
 
-# Native Tools First
+# native-tools-first
 
-Deliver the single requested outcome with the smallest justified integration of proven capabilities. “Native first” is an evidence check, not a command to make every solution small: substantial custom code is correct when current acceptance criteria and verified tool gaps require it.
+Deliver the requested outcome with the smallest justified integration of proven capabilities. This is an evidence check, not a rule to under-build: substantial custom code is right when acceptance criteria and verified tool gaps require it.
 
-## Establish the boundary
+## 1. Establish the boundary
 
 Before coding:
+1. **Outcome:** restate the requested result in one observable sentence tied to current acceptance criteria.
+2. **Inventory:** map libraries, CLIs, platform features, standards, and repo utilities (checking lockfiles and config) to the responsibilities they already own. Verify uncertain or version-sensitive behavior in docs rather than designing around remembered limits.
+3. **Minimal glue:** name the exact gap existing tools or configuration cannot cover, and separate useful future ideas into explicit non-goals.
+4. **Forecast:** estimate likely files, new dependencies, and rough size as a drift tripwire (not a quota).
 
-1. Restate the outcome in one concrete, observable sentence. Treat current-ticket acceptance criteria as the definition of done.
-2. Inventory relevant libraries, CLIs, platform features, standards, existing workflows, and repository utilities. Assign each responsibility to its natural owner. Inspect repository configuration and locked or installed versions before proposing replacements.
-3. When native capability is uncertain or version-sensitive, check authoritative documentation for the version in use. Separate verified behavior from inference; do not design around remembered limitations.
-4. Identify the smallest missing integration or glue. Explain why configuration, composition, or an existing extension point cannot supply it.
-5. Separate current acceptance criteria from useful future concerns. Make the latter explicit non-goals or follow-up candidates instead of building for them now.
-6. State authorization boundaries. This skill changes the technical approach, not permission: it does not authorize deployments, external writes, messages, purchases, destructive actions, or broader repository changes.
-7. Forecast likely files, new dependencies, and rough change size. Use this as a drift tripwire, not a quota or a target.
-
-When the approach involves meaningful judgment, present a compact scope gate before implementation:
+For non-trivial judgment calls, present a compact scope gate before implementing:
 
 ```text
-Outcome: <one observable result>
+Outcome:      <one observable result>
 Native owners: <tool -> responsibility>
-Custom glue: <missing behavior and why it is needed>
-Non-goals: <future-ticket or out-of-scope concerns>
-Forecast: <files, dependencies, rough size>
-Decision: <material tradeoff or “none”>
+Custom glue:  <missing behavior and why>
+Non-goals:    <deferred / out-of-scope concerns>
+Forecast:     <files, dependencies, rough size>
+Decision:     <material tradeoff or "none">
 ```
 
-Pause for the user only when the decision would materially change behavior, scope, dependencies, cost, risk, or authorization. If the user requested autonomous execution or the agreed plan already resolves the choice, show the gate as a checkpoint and continue.
+Pause for user input only when a choice materially changes behavior, scope, cost, risk, or authorization; otherwise treat the gate as a checkpoint and proceed. This skill adjusts technical design only—it never grants permission for deployments, external writes, or destructive actions.
 
-## Implement the vertical slice
+Done when every responsibility has an owner, non-goals are separated, and any material tradeoff is resolved.
 
-- Prefer one end-to-end slice that consumes native tool outputs and uses the tool’s storage, identity, policy, lifecycle, and validation mechanisms where they fit.
-- Keep custom code at integration boundaries. Map every custom layer to a current acceptance criterion and remove anything that cannot be justified by one.
-- Preserve safety, observability, recovery, and fail-closed behavior. Do not equate safety with maximal custom machinery; first use native constraints, boundary validation, idempotency, and existing recovery mechanisms.
-- Reuse repository conventions and utilities unless evidence shows they cannot meet the requirement. Avoid parallel sources of truth and duplicated validation.
-- Test the integration at the observable boundary, including relevant failure behavior, rather than testing only the glue in isolation.
+## 2. Build the vertical slice
 
-Stop and re-evaluate before introducing any of these:
+- Build one end-to-end slice using native storage, identity, validation, and recovery mechanisms wherever they fit.
+- Keep custom code at integration boundaries, mapped 1:1 to current acceptance criteria; test at the observable boundary including failure paths.
 
+**Tripwires — stop and re-evaluate before adding:**
 - a new framework, generic abstraction, or operating mode;
 - a major dependency;
 - a custom ledger, state machine, identity layer, or storage system;
 - validation already owned by an existing tool;
-- material growth beyond the file, dependency, or size forecast.
+- material growth past the forecast.
 
-At a tripwire, revisit the inventory and authoritative docs, explain what new evidence requires the expansion, and update the scope gate. Ask for direction if the revised approach creates a material choice. Proceed with the larger solution when the evidence and acceptance criteria justify it; never force an artificially small design.
+At a tripwire, revisit docs/inventory, update the scope gate with the new evidence, and ask the user only if it creates a material choice.
 
-## Report the result
+## 3. Report
 
-Summarize:
-
-- what each existing tool owns;
-- what custom glue was added and which acceptance criterion required it;
-- what was deliberately deferred;
-- whether files, dependencies, and size stayed within forecast, with reasons for any variance;
-- what behavior and failure modes were verified.
+Summarize what existing tools own, what custom glue was added (tied to acceptance criteria), what was deferred, any forecast variance with reasons, and which boundary behaviors and failure modes were verified.

@@ -1,334 +1,82 @@
 ---
 name: theory-vs-reality
-description: Audit a plan vs an implementation. Build an interactive HTML checklist of end-user acceptance criteria, then spawn parallel agents to verify each item against the actual code. Use when validating whether a built feature matches its stated plan, stories, tasks, or subtasks — or when you need a copy/paste-friendly feedback artifact tied to the plan.
+description: Audit planned behaviour (tickets, ADRs, GitLab wiki, past discussions) against built code using parallel read-only checks and a blind-verdict HTML checklist.
 disable-model-invocation: true
 ---
 
 # theory-vs-reality
 
-Compare a plan (stories / tasks / subtasks / acceptance criteria) against the actual built code. Produce an interactive HTML artifact a HUMAN can pick up cold and run, with per-item verdicts pre-filled by code-checking subagents.
+Compare what was planned ("theory") against what the code actually does ("reality"). Produce a cold-run verification checklist—concrete enough that a person can run each item without reading the plan or code—with pre-filled agent verdicts hidden by default so the user forms their own opinion first.
 
-**The artifact is a test script, not a summary.** Anyone who reads a row should know exactly which URL to open, which command to run, which file to upload, and what to look for on screen — without reading the plan or the code.
+Read-only audit: inspect code and docs only; do not edit application code or run mutating commands.
 
-Two purposes:
-1. **Plan sanity** — spot when the plan itself doesn't match what the user wanted.
-2. **Build sanity** — spot misalignments between plan and implementation.
+## 1. Gather the theory
 
----
+Accept any source the user gives or points to:
+- **Tickets:** Jira tickets (or GitLab/GitHub issues) and their comments.
+- **Repo docs:** ADRs, plan files, READMEs.
+- **GitLab wiki** pages.
+- **Past discussions:** PR/MR descriptions and review threads, earlier chat threads, pasted notes, or `/tmp` snapshots.
 
-## Stage 0 — Get the source
+If the source is ambiguous, ask once. When sources disagree (e.g., a later ADR or ticket comment overrides an earlier plan), treat the newest decided source as active theory and record the conflict as a finding.
 
-Accept any of:
-- **Direct paste** — plan text in the conversation
-- **File paths** — e.g. `stories/*.md`, `subtasks.json`, `plan.md`, `tasks/*.json`
-- **A retrieval recipe** — e.g. "run `aaa ralph subtasks list`", "read all `.md` under `docs/plans/`"
+Done when every named source is read and any source conflicts are noted.
 
-If the source isn't clear, ASK ONCE. Don't guess.
+## 2. Distill human-observable criteria
 
----
+Extract only criteria that surface to a human end user—what they see, click, run, read, or get blocked by. Omit internal-only details (schema, refactors, private helpers) unless they affect UX.
 
-## Stage 1 — Distill end-user criteria (titles only)
-
-Read the source. KEEP ONLY criteria that involve a HUMAN END USER — things they see, click, read, hear, copy/paste, or are blocked by. DROP backend-only criteria (DB schema, API contracts, internal refactors) UNLESS they surface in UX.
-
-Group criteria into sections by feature/story (A, B, C…). Number each item within its section (A1, A2, B1, B2…). These IDs are PERMANENT — the user will reference them in feedback.
-
-For each item, output ONLY:
-- `id` — e.g. `A1`
+Group items under short feature headings and assign permanent sequential numbers (`1`, `2`, `3`…) across the whole audit so feedback stays unambiguous (`"fix 3 and 7"`). For each item keep:
+- `id` — sequential integer (`1`, `2`, …)
+- `section` — short feature/story heading
 - `title` — ≤8-word headline
-- `intent` — ONE line of what the user should be able to do (no procedure yet)
+- `intent` — one line of what the user should be able to do
 
-If no human-facing criteria exist, say so plainly and stop.
+If no human-observable criteria exist, say so plainly and stop.
 
----
+Done when every user-facing claim from the theory is mapped to a numbered item.
 
-## Stage 2 — Per-item: discover recipe + verify (parallel)
+## 3. Discover recipes & verify in parallel
 
-For each item, spawn ONE subagent IN PARALLEL. Batch up to 10 per message (one message = multiple `Agent` tool calls = parallel execution).
+Fan out read-only subagents in parallel (up to ~10 per batch) using the **checking / retrieval** tier in `favorite-harness-and-models` (fast, low-cost models). Give each worker one item (or a small coherent slice), the workspace path, and likely doc/script locations (`README.md`, `docs/`, `scripts/`, `e2e/`, `fixtures/`, `package.json`, `Makefile`).
 
-Each subagent receives:
-- The single item (`id`, `title`, `intent`)
-- The working directory
-- A list of likely sources: `GUIDE.md`, `README.md`, `docs/`, `scripts/`, `e2e/`, `fixtures/`, `docker-compose.yml`, `Makefile`, `package.json` scripts, runbooks
-- The output schema below
-
-The subagent has TWO jobs, done together:
-
-### Job A — Build a test recipe a stranger could run
-
-Hunt the repo for the CONCRETE artifacts a human needs. Required shape:
-
-```
-Setup:
-  - <prereqs: how to start the app, base URL, login creds, env vars, seeded data>
-Steps:
-  1. <observable action: click, navigate, run command, upload file>
-  2. <observable action>
-  3. ...
-Look for:
-  ✅ <specific observable signal: text on screen, badge, status, exit code, file appearing>
-  ❌ <specific failure signal>
-```
-
-Rules:
-- Every command must be copy-pasteable (no `<placeholder>` unless the user obviously fills it).
-- Every URL must include host (use `http://localhost:<port>` if local; cite the port from code/docs).
-- Every fixture or input file must include its path in the repo.
-- If a credential is needed, name the seed user / file where it's defined.
-- If the recipe can't be built from the repo (no docs, no e2e, no scripts), say so in `recipe_gaps` and write the most-defensible best guess.
-
-### Job B — Verify against the built code
-
-Now check whether the recipe actually works against the current codebase. Return one of:
-- `pass` — the feature is wired up; a human running the recipe would see ✅
-- `fail` — broken or missing; a human would see ❌
-- `partial` — wired up for some paths/inputs but not others; name which
-- `unknown` — can't tell from code alone (e.g. needs a running env or external service)
-
-Verdict MUST be expressed in observable terms — what the user would SEE — with a code pointer in parens for the engineer.
-
-### Output schema (one subagent → one JSON blob)
+Each worker returns JSON per item:
 
 ```json
 {
-  "id": "A1",
+  "id": 1,
   "recipe": {
-    "setup": ["…"],
-    "steps": ["…"],
-    "look_for_pass": "…",
-    "look_for_fail": "…"
+    "setup": ["command + concrete URL (e.g. http://localhost:3000/path)", "seed user + defining file"],
+    "steps": ["1. single physical user action (click, run copy-pasteable command, upload fixture path)"],
+    "look_for_pass": "specific visible signal (text, badge, exit code, file)",
+    "look_for_fail": "specific failure signal"
   },
-  "recipe_gaps": "optional — what couldn't be filled and why",
+  "recipe_gaps": "optional — what could not be confirmed from the repo and why",
   "verdict": {
     "status": "pass|fail|partial|unknown",
-    "observable": "what the user would see, in plain English",
+    "observable": "plain-English description of what the user would actually see",
     "code_pointer": "path/file.ext:line"
   }
 }
 ```
 
-Collect all blobs. If any subagent fails, retry that one ONCE.
+Rules for workers:
+- **Concrete recipes:** copy-pasteable commands, explicit hosts/ports, repo-relative fixture paths, concrete wait durations (`~15s`). Never restate the criterion in place of steps.
+- **Honest gaps:** if an item is too unbuilt or undocumented to derive a recipe, leave the gap explicit in `recipe_gaps` rather than inventing URLs or commands.
+- **Code-grounded verdicts:** `pass` (wired up end-to-end), `fail` (missing or broken), `partial` (works only on some paths—name which), `unknown` (requires live env or external service). Retry a failed worker once.
 
----
+Done when every item has a JSON result (or an explicit failure note after one retry).
 
-## Stage 3 — Generate the HTML artifact
+## 4. Render & hand off
 
-Spawn ONE subagent using the highest-intelligence model the host supports.
+Render the audit using `write-html-artifacts` (`~/.agents/skills/write-html-artifacts/SKILL.md`):
+- **Default (quick audit in T3 Code):** render inline (`patterns/inline/guide.md` → `html_preview` → `html_render`).
+- **Hands-on / shareable walkthrough** (when asked for a file, or for large audits): build a single standalone offline HTML file at `<cwd>/<project>-theory-vs-reality-<YYYYMMDD-HHmm>.html` (`page.py` or `patterns/checklist/`), and open it (`open <path>` on macOS, `xdg-open <path>` on Linux).
 
-**Inputs:** all the JSON blobs from Stage 2, sections from Stage 1.
+Required UI elements regardless of route:
+- **Filter & tally bar:** counts by status (`✅ pass`, `❌ fail`, `⚠️ partial`, `❓ unknown`), source-conflict callout if any, and filter chips.
+- **Per-item card/row:** sequential ID, title, user verdict selector + notes field, the cold-run **How to test** block (Setup, Steps, Look for ✅ / ❌, plus `recipe_gaps` if present), and a collapsed-by-default **`Reveal pre-filled verdict`** disclosure showing the agent's status, observable note, and `file:line` pointer.
+- **Copy markdown button:** exports annotated items with ID, user status, pre-filled verdict, code pointer, and notes.
 
-**Output path:** `<cwd>/<project-name>-theory-vs-reality-<YYYYMMDD-HHmm>.html` (project-relative, NOT `/tmp/` — the user wants it next to the code).
-
-**HARD requirements for the HTML — two-level accordion layout:**
-
-1. **Single self-contained file** — inline CSS, inline JS. NO external deps. NO CDN.
-
-2. **Sticky toolbar at top** (stays visible while scrolling):
-   - Title (project + milestone)
-   - Live status counts: ✅ / ❌ / ⚠️ / ❓ / ⏳
-   - Progress bar: `N / TOTAL reviewed` (anything that isn't ⏳ counts as reviewed)
-   - Filter chips: `All` · `Pending` · `Failed` · `Partial` (clicking a chip auto-expands matching items)
-   - Buttons: `Export markdown ⤓` · `Expand all ⇕` · `Collapse all`
-
-3. **Two-level accordion:**
-   - **Level 1 — Section** (`A — Import …`): collapsible. Header shows `N items · ✅X ⚠️Y ❌Z` rollup.
-   - **Level 2 — Item** (`A1`, `A2`, …): collapsible. Collapsed header shows ID badge, title, and current status pill.
-   - **Default open state on first load:** the FIRST section that has any ⏳ pending item is expanded; everything else is collapsed. All items inside that section stay collapsed. This lands the user on "where work begins."
-
-4. **Status stripe** — each item row has a colored left edge (`border-left: 4px solid <status color>`) so the user can scan and spot pending/failed at a glance.
-
-5. **When an item is expanded, it shows (flat, no further accordions except the verdict reveal):**
-   - Status selector: `⏳ pending` · `✅ works` · `❌ broken` · `⚠️ partial` · `❓ unclear`
-   - `How to test` block in a distinct background:
-     - `Setup` — bulleted list
-     - `Steps` — numbered list
-     - `Look for ✅` / `Look for ❌` — two color-coded lines
-   - `Notes` — textarea
-   - `▶ Reveal pre-filled verdict (form your own opinion first)` — closed by default. When opened, reveals: status emoji + observable sentence + code pointer.
-
-6. **Keyboard nav** (when no textarea focused):
-   - `j` / `k` — next / previous item (auto-expanding the focused one)
-   - `Enter` / `Space` — toggle expand on focused item
-   - `1` / `2` / `3` / `4` — set status `works` / `broken` / `partial` / `unclear` on focused item
-   - `v` — toggle "reveal verdict" on focused item
-   - `e` — focus the notes textarea of the focused item
-   - `/` — focus the filter chips
-   - Show a small `Keyboard shortcuts` hint at the bottom of the sticky toolbar.
-
-7. **Export button** copies all annotations to clipboard as markdown:
-   ```
-   ## A1 — <title>
-   Status: ❌
-   Pre-filled verdict: ⚠️ partial — <observable> (<path:line>)
-   Notes: <user notes>
-   ```
-
-8. **Readable** — monospace IDs, generous whitespace, respects `prefers-color-scheme`. Status colors are consistent everywhere (stripe, pill, counts).
-
-### Visual reference — what the HTML must look like
-
-The HTML must mirror this layout. Treat it as the spec, not a suggestion:
-
-```
-╔══════════════════════════════════════════════════════════════════════════╗
-║  <Project> <Milestone> — Theory vs Reality                               ║
-║   ✅ 3    ❌ 1    ⚠️ 5    ❓ 0    ⏳ 4              [Export markdown ⤓]  ║
-║   Progress  ▓▓▓▓▓▓▓▓▓▓▓▓░░░░░░░░░░  9 / 13  reviewed                     ║
-║   Filter: ( All ) ( Pending ) ( Failed ) ( Partial )                     ║
-║                                            [Expand all ⇕] [Collapse all] ║
-╚══════════════════════════════════════════════════════════════════════════╝
-
-▼ A — <Section title>                                    3 items · ✅1 ⚠️2
-┌──────────────────────────────────────────────────────────────────────────┐
-│ ┃ ▶  A1   <title>                                             ⚠️ partial │
-├──────────────────────────────────────────────────────────────────────────┤
-│ ┃ ▼  A2   <title>                                             ⚠️ partial │
-│ ┃                                                                        │
-│ ┃    Your call:  [ ⏳ pending ]  [ ✅ works ]  [ ❌ broken ]              │
-│ ┃                [ ⚠️ partial ]  [ ❓ unclear ]                          │
-│ ┃                                                                        │
-│ ┃    ╭─ How to test ────────────────────────────────────────────╮        │
-│ ┃    │  Setup                                                   │        │
-│ ┃    │   • <prereq line>                                        │        │
-│ ┃    │  Steps                                                   │        │
-│ ┃    │   1. <action>                                            │        │
-│ ┃    │   2. <action>                                            │        │
-│ ┃    │  Look for                                                │        │
-│ ┃    │   ✅  <pass signal>                                      │        │
-│ ┃    │   ❌  <fail signal>                                      │        │
-│ ┃    ╰──────────────────────────────────────────────────────────╯        │
-│ ┃                                                                        │
-│ ┃    Notes  ╭──────────────────────────────────────────────────╮         │
-│ ┃           │                                                  │         │
-│ ┃           ╰──────────────────────────────────────────────────╯         │
-│ ┃                                                                        │
-│ ┃    ▶  Reveal pre-filled verdict   (form your own opinion first)        │
-├──────────────────────────────────────────────────────────────────────────┤
-│ ┃ ▶  A3   <title>                                              ✅ pass   │
-└──────────────────────────────────────────────────────────────────────────┘
-
-▶ B — <Section title>                                   3 items · ✅2 ❌1
-▶ C — <Section title>                                   2 items · ⚠️2
-```
-
-The `┃` is the status stripe — coloured by current status.
-
-Verify the file exists before continuing. If the HTML subagent fails, retry ONCE with a simpler brief; if still failing, report the failure and stop.
-
----
-
-## Stage 4 — Hand off
-
-1. Print the absolute path to the file.
-2. Open it: `open <path>` (macOS) · `xdg-open <path>` (Linux) · else print `file://<abs-path>`.
-3. End with a one-line tally + an actionable starting point:
-   `📊 <N> items · ✅ X · ❌ Y · ⚠️ Z · ❓ W — start with the ❌s, then the ⚠️s.`
-
----
-
-## Recipe template + worked examples
-
-### The template every recipe MUST follow
-
-Fill in EVERY slot. If a slot can't be filled from the repo, leave the marker AND record the gap in `recipe_gaps`. Never delete a slot to hide a gap.
-
-```
-<ID> — <≤8-word title>
-
-Setup:
-  - <how to start the system: command + URL>
-  - <auth / credentials, with the file where they're seeded>
-  - <any required env vars, services, or seed data>
-
-Steps:
-  1. <ONE observable action — navigate, click, run a command, upload a file>
-  2. <next observable action>
-  3. <…keep going until the moment of truth>
-
-Look for:
-  ✅ <ONE specific signal the tester can see / read / measure>
-  ❌ <ONE specific failure signal>
-
-Pre-filled verdict (hidden by default):
-  <status emoji> <pass|fail|partial|unknown> · <observable sentence> · (<path/file.ext:line>)
-```
-
-Rules of thumb:
-- "Steps" are physical actions a human takes. Not "the system validates X" — that's a Look-for, not a Step.
-- "Look for" is what shows up ON SCREEN / IN TERMINAL, not what happens in the database (unless the test deliberately inspects the DB via a documented command).
-- If a step has a "wait", give a concrete duration ("wait ~15s", not "wait a bit").
-
-### Example 1 — UI flow (web app)
-
-> **A2 — Failed zip shows visible terminal state**
->
-> *Setup:*
-> - `pnpm dev` then open http://localhost:3000/imports
-> - Login: `admin@jtsupport.com` / `dev` (seeded in `packages/auth-server/src/seed-auth-development-link.ts:88`)
->
-> *Steps:*
-> 1. Drop `fixtures/corrupt-archive.zip` into `./local-blob/inbound/`
-> 2. Wait ~15s, refresh `/imports`
-> 3. Find the row for `corrupt-archive.zip`
->
-> *Look for:*
-> - ✅ Row shows red "Failed" badge AND a non-empty error message column
-> - ❌ Row never appears, or shows "Processing…" indefinitely, or empty error text
->
-> *Pre-filled verdict (hidden):* ⚠️ partial · Invalid-XML zips do show Failed on /imports, but corrupt-archive zips only log to the ZipIngestLog table and never surface in the browse UI. (`apps/api/src/procedures/imports.ts:425`)
-
-### Example 2 — CLI command
-
-> **B1 — Replay CLI recovers stuck zips**
->
-> *Setup:*
-> - Local DB up: `pnpm db:up`
-> - Seed a stuck zip: `pnpm seed:stuck-zip` (writes one row to `ZipIngestLog` with state=`Extracted`)
->
-> *Steps:*
-> 1. Run `pnpm blob:replay --state=Extracted --limit=1`
-> 2. Observe terminal output
-> 3. Open http://localhost:3000/imports
->
-> *Look for:*
-> - ✅ CLI prints `Replayed 1 zip` with exit code 0, AND the zip now appears on `/imports` with status "Imported"
-> - ❌ CLI exits non-zero, prints "No matching zips", or `/imports` still shows nothing
->
-> *Pre-filled verdict (hidden):* ✅ pass · `blob:replay --state=Extracted` runs and re-enqueues the row; integration test covers exact path. (`packages/data/tests/integration/blob-replay-cli.test.ts:276`)
-
-### Example 3 — Cross-environment / permission check
-
-> **D2 — Pam can upload via AAD to cti-inbound**
->
-> *Setup:*
-> - `az login` as `pam@jtsupport.com` (her real AAD account)
-> - Confirm her OID: `az ad signed-in-user show --query id -o tsv`
->
-> *Steps:*
-> 1. From any folder, run:
->    `az storage blob upload --auth-mode login --account-name ctidev2 --container-name cti-inbound --name pam-smoke.zip --file fixtures/comverse-sample.zip`
-> 2. Wait ~30s
-> 3. Open https://admin.dev-2.example.com/imports
->
-> *Look for:*
-> - ✅ `az` command exits 0, AND a row for `pam-smoke.zip` appears on `/imports` with status "Imported"
-> - ❌ `az` command returns `AuthorizationPermissionMismatch` / 403, or row never appears
->
-> *Pre-filled verdict (hidden):* ❌ fail · `az ... upload` returns 403 because Pam's OID is missing from `cti_inbound_uploader_oids`. (`new-terraform/environments/dev-2/dev-2.auto.tfvars:96`)
-
-### Contrast — what NOT to produce
-
-❌ "JT staff can see imported company, account, bill period, charges, and failure error text in /imports, the company dashboard, and the usage report."
-↑ This restates the criterion. No URL host. No login. No fixture. No specific text/badge. Useless to a tester.
-
-❌ "A developer can run inbound-import rehearsal locally in either Mode A or Mode B."
-↑ Which command? What proves "it worked"? Tester has nothing to do.
-
----
-
-## Constraints
-
-- ONE file output. The HTML. Don't scatter other artifacts.
-- Read-only verification. Don't modify code, don't run tests.
-- If the plan has zero human-facing criteria, say so and stop — don't fabricate items.
-- If a recipe genuinely can't be built (the feature is so unbuilt nothing exists to test), surface that in `recipe_gaps` rather than inventing fictional URLs/commands.
+End the reply with a one-line tally and starting point:
+`📊 <N> items · ✅ X · ❌ Y · ⚠️ Z · ❓ W — start with the ❌s, then the ⚠️s.`

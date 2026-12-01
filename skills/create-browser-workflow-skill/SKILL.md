@@ -88,7 +88,7 @@ read back from the page.
 
 ## 5. Write the generated skill
 
-One `SKILL.md`, with:
+Follow `writing-for-agents` when drafting the package. Write one `SKILL.md` with:
 
 - Name, and a description carrying the trigger phrases.
 - Required inputs and environment capabilities.
